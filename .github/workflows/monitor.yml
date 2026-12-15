@@ -1,4 +1,5 @@
 
+
 name: Discord Invite Monitor
 
 on:
@@ -16,7 +17,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Check Discord invite
+      - name: Check Discord invite status
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: |
@@ -33,25 +34,33 @@ jobs:
             -w "%{http_code}" \
             "https://discord.com/api/v10/invites/elysianhorizon")
 
-          if [ "$CODE" = "200" ]; then
-            VALID=true
-          elif [ "$CODE" = "404" ]; then
-            VALID=false
-          else
+          if [ "$CODE" != "200" ]; then
             echo "Discord returned HTTP $CODE"
             exit 1
           fi
 
-          PREVIOUS=$(jq -r '.valid // false' status.json 2>/dev/null || echo false)
+          PAUSED=$(jq -er '
+            if (.guild.features | type) != "array" then
+              error("Guild features unavailable")
+            elif (.guild.features | index("INVITES_DISABLED")) != null then
+              "true"
+            else
+              "false"
+            end
+          ' /tmp/invite.json)
 
-          if [ "$VALID" = "true" ] && [ "$PREVIOUS" != "true" ]; then
+          PREVIOUS=$(jq -r '.paused // "unknown"' status.json 2>/dev/null || echo unknown)
+
+          if [ "$PAUSED" = "false" ] && [ "$PREVIOUS" = "true" ]; then
             curl -fsS \
               -H "Title: Elysian Horizon 已开放！" \
-              -d "Discord 邀请已恢复有效！https://discord.gg/elysianhorizon" \
+              -d "服务器已恢复邀请！现在可以加入了：https://discord.gg/elysianhorizon" \
               "https://ntfy.sh/${NTFY_TOPIC}"
           fi
 
-          printf '{"valid":%s}\n' "$VALID" > status.json
+          echo "{\"paused\":$PAUSED}" > status.json
+
+          echo "Current paused status: $PAUSED"
 
       - name: Save status
         run: |
